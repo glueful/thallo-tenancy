@@ -11,6 +11,7 @@ use Glueful\Extensions\Contracts\Tenancy\TenantContextRunner;
 use Glueful\Extensions\Contracts\Tenancy\TenantRuntimeReadiness;
 use Glueful\Extensions\Contracts\Tenancy\TenantProvisioner;
 use Thallo\Tenancy\Adoption\AdoptionContributorRegistry;
+use Thallo\Tenancy\ApiKeyBinding\ApiKeyBindingTransition;
 use Thallo\Tenancy\Cache\CacheTransition;
 use Thallo\Tenancy\Retrofit\RetrofitMaintenanceGuard;
 use Thallo\Tenancy\Retrofit\SchemaRetrofit;
@@ -34,6 +35,7 @@ final class TenancyEnablement
         private readonly ?DisableProbe $disableProbe = null,
         private readonly ?CacheStore $cache = null,
         private readonly ?AdoptionContributorRegistry $adoptionRegistry = null,
+        private readonly ?ApiKeyBindingTransition $apiKeyBindings = null,
     ) {
     }
 
@@ -359,6 +361,13 @@ final class TenancyEnablement
             try {
                 $this->activation->deactivate();
                 $this->connection->transaction(function (): void {
+                    // Keys bound to the last workspace go back into the record in the same flip:
+                    // the framework refuses a bound key once workspaces stop being enforced, and
+                    // turning workspaces on again binds the same keys.
+                    $defaultTenantUuid = $this->flags->defaultTenantUuid();
+                    if ($this->apiKeyBindings !== null && $defaultTenantUuid !== null) {
+                        $this->apiKeyBindings->release($defaultTenantUuid);
+                    }
                     $this->flags->put('tenancy.enabled', '0');
                     if (
                         !$this->store->compareAndSet(

@@ -54,7 +54,10 @@ use Thallo\Tenancy\Tenant\SingleStoreTenant;
 use Thallo\Tenancy\Runtime\TenancyRuntimeReadiness as CompositeTenantRuntimeReadiness;
 use Thallo\Tenancy\Runtime\BootstrapDefaultTenantMiddleware;
 use Thallo\Tenancy\Runtime\BootstrapTenantCreationGuard;
-use Thallo\Tenancy\ApiKeyBinding\TenantApiKeyBindingRepository;
+use Thallo\Tenancy\ApiKeyBinding\ApiKeyAdoptionContributor;
+use Thallo\Tenancy\ApiKeyBinding\ApiKeyBindingTransition;
+use Thallo\Tenancy\ApiKeyBinding\PendingApiKeyBindings;
+use Thallo\Tenancy\ApiKeyBinding\RecordedBindingCopyStep;
 use Thallo\Tenancy\Http\Middleware\CollectionsTenantBindingMiddleware;
 use Thallo\Tenancy\Runtime\TenantSystemMiddleware;
 use Thallo\Tenancy\Runtime\TenantProfileMiddleware;
@@ -81,6 +84,7 @@ use Thallo\Tenancy\Http\Controllers\TenantMembershipController;
 use Thallo\Tenancy\Resolution\ThalloFullResolutionReadiness;
 use Thallo\Tenancy\Resolution\ResolutionActivationStore;
 use Thallo\Tenancy\Resolution\FullResolutionActivation;
+use Thallo\Tenancy\Purge\Handlers\ApiKeysPurgeHandler;
 use Thallo\Tenancy\Purge\Handlers\CachePurgeHandler;
 use Thallo\Tenancy\Purge\Handlers\MediaPurgeHandler;
 use Thallo\Tenancy\Purge\Handlers\TablesPurgeHandler;
@@ -274,8 +278,23 @@ final class TenancyServiceProvider extends ServiceProvider implements DeclaresLo
                 'shared' => true,
                 'autowire' => true,
             ],
-            TenantApiKeyBindingRepository::class => [
-                'class' => TenantApiKeyBindingRepository::class,
+            PendingApiKeyBindings::class => [
+                'class' => PendingApiKeyBindings::class,
+                'shared' => true,
+                'autowire' => true,
+            ],
+            ApiKeyBindingTransition::class => [
+                'class' => ApiKeyBindingTransition::class,
+                'shared' => true,
+                'autowire' => true,
+            ],
+            ApiKeyAdoptionContributor::class => [
+                'class' => ApiKeyAdoptionContributor::class,
+                'shared' => true,
+                'autowire' => true,
+            ],
+            RecordedBindingCopyStep::class => [
+                'class' => RecordedBindingCopyStep::class,
                 'shared' => true,
                 'autowire' => true,
             ],
@@ -430,6 +449,11 @@ final class TenancyServiceProvider extends ServiceProvider implements DeclaresLo
                 'shared' => true,
                 'autowire' => true,
             ],
+            ApiKeysPurgeHandler::class => [
+                'class' => ApiKeysPurgeHandler::class,
+                'shared' => true,
+                'autowire' => true,
+            ],
             PurgeResourceRegistry::class => [
                 'factory' => [self::class, 'makePurgeResourceRegistry'],
                 'shared' => true,
@@ -463,6 +487,7 @@ final class TenancyServiceProvider extends ServiceProvider implements DeclaresLo
         $registry->register($container->get(MediaPurgeHandler::class));
         $registry->register($container->get(TablesPurgeHandler::class));
         $registry->register($container->get(CachePurgeHandler::class));
+        $registry->register($container->get(ApiKeysPurgeHandler::class));
         if ($container->has('thallo.collections.purge_handler')) {
             $handler = $container->get('thallo.collections.purge_handler');
             if ($handler instanceof \Thallo\Tenancy\Purge\PurgeHandler) {
@@ -687,8 +712,25 @@ final class TenancyServiceProvider extends ServiceProvider implements DeclaresLo
         QueryExecutor::addQueryInterceptor(app($context, RetrofitWriteBarrierInterceptor::class));
         QueryExecutor::addExecutionWrapper(app($context, MutationQuiescenceWrapper::class));
 
+        self::registerApiKeyAdoption($context->getContainer());
+
         $this->loadRoutesFrom(__DIR__ . '/../routes/enablement.php');
         $this->discoverCommands('Thallo\\Tenancy\\Console', __DIR__ . '/Console');
+    }
+
+    /**
+     * API keys join enable-time adoption: the keys recorded for the single store are bound to the
+     * default workspace in the flip. Idempotent — a second boot in one process finds it there.
+     */
+    private static function registerApiKeyAdoption(ContainerInterface $container): void
+    {
+        $registry = $container->get(AdoptionContributorRegistry::class);
+        foreach ($registry->all() as $existing) {
+            if ($existing->id() === ApiKeyAdoptionContributor::ID) {
+                return;
+            }
+        }
+        $registry->register($container->get(ApiKeyAdoptionContributor::class));
     }
 
     /**
