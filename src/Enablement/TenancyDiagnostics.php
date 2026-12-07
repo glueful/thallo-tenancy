@@ -54,6 +54,7 @@ final class TenancyDiagnostics
             'domain_reverification' => $this->domainReverificationSection(),
             'static_write_audit' => $this->auditSection(),
             'role_policy' => $this->rolePolicySection(),
+            'cost_permissions' => self::costPermissionsSection($this->rolePolicy?->costCapabilityGaps() ?? []),
             'public_signup' => $this->signupSection(),
         ];
 
@@ -189,6 +190,27 @@ final class TenancyDiagnostics
         }
         $rows = $this->rolePolicy->driftRows();
         return ['status' => $rows === [] ? 'ok' : 'warn', 'detail' => $rows];
+    }
+
+    /**
+     * Workspace roles that can manage commerce but can't see costs. `info`, never `warn`: the
+     * operator may have withheld costs on purpose, so this names the roles and changes nothing.
+     *
+     * @param list<string> $roles
+     * @return array{status:string,detail:mixed}
+     */
+    public static function costPermissionsSection(array $roles): array
+    {
+        if ($roles === []) {
+            return ['status' => 'ok', 'detail' => []];
+        }
+
+        return ['status' => 'info', 'detail' => [
+            'roles' => $roles,
+            'message' => 'Workspace roles ' . implode(', ', $roles) . " can manage commerce but can't see "
+                . 'costs. If they should, add commerce.costs.view (and commerce.costs.edit) to them in '
+                . 'config/tenancy.php.',
+        ]];
     }
 
     /** @return array{status:string,detail:mixed} */
