@@ -25,7 +25,13 @@ final class TenancyStatusCommand extends BaseCommand
         $status = $this->getService(TenancyEnablement::class)->status();
         StatusOutput::write($output, $status->toArray(), (bool) $input->getOption('json'));
 
-        if ($status->step === EnablementStep::FINALIZING) {
+        if ($status->waitingFor !== []) {
+            $this->warning('Workspaces are not on yet, and content cannot be changed until they are. See '
+                . '"waiting for" above, then run php glueful thallo:tenancy:enable.');
+        } elseif ($status->step === EnablementStep::RELOADING) {
+            $this->warning('Nothing is missing. Run php glueful thallo:tenancy:enable to finish; content cannot be '
+                . 'changed until then.');
+        } elseif ($status->step === EnablementStep::FINALIZING) {
             $this->warning('A crash-recovery finalization is pending; run thallo:tenancy:enable.');
         } elseif ($status->step->needsFreshBoot()) {
             $this->warning('A fresh process is required to continue enablement.');

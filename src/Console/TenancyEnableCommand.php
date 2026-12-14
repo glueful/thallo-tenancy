@@ -10,6 +10,7 @@ use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
+use Thallo\Tenancy\Enablement\EnablementException;
 use Thallo\Tenancy\Enablement\EnablementStep;
 use Thallo\Tenancy\Enablement\TenancyEnablement;
 
@@ -31,7 +32,12 @@ final class TenancyEnableCommand extends BaseCommand
         $current = $enablement->status();
 
         if ((bool) $input->getOption('cancel')) {
-            $status = $enablement->cancel();
+            try {
+                $status = $enablement->cancel();
+            } catch (EnablementException $refused) {
+                $this->error($refused->getMessage());
+                return self::FAILURE;
+            }
             $this->line((string) json_encode($status->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
             $this->success('Enablement cancelled; multi-tenancy stays off.');
             return self::SUCCESS;
@@ -51,7 +57,7 @@ final class TenancyEnableCommand extends BaseCommand
 
         if ($before === EnablementStep::RELOADING || $before === EnablementStep::FINALIZING) {
             $status = $enablement->finalize();
-        } elseif ($before === EnablementStep::AWAITING_CONFIRM && $this->hasConfirmInput($input)) {
+        } elseif ($this->awaitsConfirm($before) && $this->hasConfirmInput($input)) {
             $owner = $this->ownerUuid(trim((string) $input->getOption('owner')));
             if ($owner === null) {
                 return self::FAILURE;
@@ -66,17 +72,31 @@ final class TenancyEnableCommand extends BaseCommand
         }
 
         $this->line((string) json_encode($status->toArray(), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+        if ($status->waitingFor !== []) {
+            $this->error('Workspaces are not on yet, and content cannot be changed until they are:');
+            foreach ($status->waitingFor as $waiting) {
+                $this->line('  - ' . $waiting['message']);
+            }
+            $this->line('Then run php glueful thallo:tenancy:enable again.');
+            return self::FAILURE;
+        }
         if ($status->step->needsFreshBoot() && $status->step !== $before) {
             $this->warning(
                 'Reached ' . $status->step->value . '. Re-run this command in a fresh process to continue.',
             );
-        } elseif ($status->step === EnablementStep::AWAITING_CONFIRM && !$this->hasConfirmInput($input)) {
+        } elseif ($this->awaitsConfirm($status->step) && !$this->hasConfirmInput($input)) {
             $this->warning('Re-run with --slug, --name, and --owner to confirm the retrofit.');
         } elseif ($status->step === EnablementStep::ON) {
             $this->success('Multi-tenancy is now ON.');
         }
 
         return $status->step === EnablementStep::FAILED ? self::FAILURE : self::SUCCESS;
+    }
+
+    /** A retrofit that failed and was resumed with --retry runs from the same confirmation again. */
+    private function awaitsConfirm(EnablementStep $step): bool
+    {
+        return $step === EnablementStep::AWAITING_CONFIRM || $step === EnablementStep::RETROFITTING;
     }
 
     /** The owner's uuid, from an email or a uuid; null (after saying why) when no account matches. */

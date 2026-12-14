@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Thallo\Tenancy\Enablement;
 
 use Glueful\Database\Connection;
+use Thallo\Tenancy\Adoption\LateAdoption;
 use Thallo\Tenancy\Contracts\StarterCoverageCheck;
 use Thallo\Tenancy\Contracts\StaticWriteAudit;
 use Thallo\Tenancy\Resolution\ResolutionActivationStep;
@@ -27,6 +28,7 @@ final class TenancyDiagnostics
         private readonly ?StarterCoverageCheck $coverage = null,
         private readonly ?RolePolicyDiagnostics $rolePolicy = null,
         private readonly ?SignupDiagnostics $signup = null,
+        private readonly ?LateAdoption $adoption = null,
     ) {
     }
 
@@ -51,6 +53,7 @@ final class TenancyDiagnostics
             'enforcement' => $this->enforcementSection(),
             'provenance' => $this->provenanceSection(),
             'collections' => $this->collectionsSection(),
+            'without_workspace' => $this->withoutWorkspaceSection(),
             'domain_reverification' => $this->domainReverificationSection(),
             'static_write_audit' => $this->auditSection(),
             'role_policy' => $this->rolePolicySection(),
@@ -131,6 +134,19 @@ final class TenancyDiagnostics
         }
         $violations = $this->coverage->coverageViolations();
         return ['status' => $violations === [] ? 'ok' : 'warn', 'detail' => $violations];
+    }
+
+    /**
+     * Commerce or payments data that belongs to no workspace, so that nobody sees it. A warning: the
+     * site works without it.
+     *
+     * @return array{status:string,detail:mixed}
+     */
+    private function withoutWorkspaceSection(): array
+    {
+        $unfinished = $this->adoption?->unfinished() ?? [];
+
+        return ['status' => $unfinished === [] ? 'ok' : 'warn', 'detail' => $unfinished];
     }
 
     /** @return array{status:string,detail:mixed} */

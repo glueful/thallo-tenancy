@@ -24,8 +24,9 @@ interface AdoptionContributor
     public function id(): string;
 
     /**
-     * Tenant tables this contributor owns. {@see \Thallo\Tenancy\Enablement\FinalizationProbe}
-     * verifies each is registered with the tenancy backstop before allowing ON.
+     * Tenant tables this contributor owns. {@see AdoptionContributorRegistry} registers each with the
+     * tenancy backstop, whether the extension that owns it is on or off, and
+     * {@see \Thallo\Tenancy\Enablement\FinalizationProbe} verifies that before allowing ON.
      *
      * @return list<string>
      */
@@ -34,7 +35,8 @@ interface AdoptionContributor
     /**
      * Adopt sentinel rows into $tenantUuid. Runs as trusted system work (no tenant scoping) during
      * RETROFITTING, after the tables have been widened and the default tenant provisioned, inside the
-     * transaction that then records the widened state.
+     * transaction that then records the widened state. Runs again, for this contributor alone, when its
+     * extension is switched on later ({@see LateAdoption}): other workspaces may have rows by then.
      */
     public function adopt(ApplicationContext $context, string $tenantUuid): void;
 }

@@ -20,6 +20,14 @@ use Thallo\Tenancy\System\SystemFlags;
 /** Resumable SP1 enablement state machine. */
 final class TenancyEnablement
 {
+    private const FINISH = 'Run php glueful thallo:tenancy:enable to finish; it says what is missing, if anything '
+        . 'is. If you do not want workspaces, run php glueful thallo:tenancy:disable after that.';
+    private const RETRY = 'Fix the cause, then run php glueful thallo:tenancy:enable --retry. If you do not want '
+        . 'workspaces, finish first, then run php glueful thallo:tenancy:disable.';
+
+    /** Set once this process has switched enforcement on. */
+    private bool $activatedHere = false;
+
     public function __construct(
         private readonly ApplicationContext $context,
         private readonly EnablementStore $store,
@@ -60,7 +68,21 @@ final class TenancyEnablement
             failure: $this->store->failure(),
             cliFallback: $cliFallback,
             blockers: in_array($step, self::PRE_RETROFIT, true) ? $this->blockers() : [],
+            waitingFor: $this->waitingFor($step),
         );
+    }
+
+    /**
+     * What keeps the last step from finishing. The process that switched enforcement on booted without
+     * the extension, so it always waits for the next one and has nothing to report.
+     *
+     * @return list<array{code: string, message: string}>
+     */
+    private function waitingFor(EnablementStep $step): array
+    {
+        return !$this->activatedHere && in_array($step, [EnablementStep::RELOADING, EnablementStep::FINALIZING], true)
+            ? $this->finalizationProbe->waitingFor($this->context)
+            : [];
     }
 
     /** The steps before the retrofit, while a blocker can still stop the flow. */
@@ -317,7 +339,13 @@ final class TenancyEnablement
                 $step = EnablementStep::DISABLING;
             }
             if ($step !== EnablementStep::DISABLING) {
-                throw new EnablementException('disable() requires ON or a resumable DISABLING state.');
+                throw new EnablementException(match (true) {
+                    $step === EnablementStep::FAILED => 'The last step failed, so workspaces cannot be turned off now. '
+                        . self::RETRY,
+                    self::isPastConfirm($step) => 'Workspaces are not fully on yet, so they cannot be turned off. '
+                        . 'Nothing is lost. ' . self::FINISH,
+                    default => 'Workspaces are not on, so there is nothing to turn off.',
+                });
             }
             if ($this->disableGates === null || $this->disableProbe === null || $this->cache === null) {
                 throw new EnablementException('Disable services are unavailable in this process.');
@@ -406,7 +434,14 @@ final class TenancyEnablement
             // leaves nothing to undo, so it can be abandoned like the step itself.
             $judged = $step === EnablementStep::FAILED ? $this->store->failedFrom() : $step;
             if (!in_array($judged, $cancelable, true)) {
-                throw new EnablementException('Enablement can no longer be canceled from ' . $step->value . '.');
+                throw new EnablementException(match (true) {
+                    self::isPastConfirm($judged) => 'This can no longer be cancelled: your content moves into the '
+                        . 'first workspace at the confirm step. Nothing is lost. '
+                        . ($step === EnablementStep::FAILED ? self::RETRY : self::FINISH),
+                    $judged === EnablementStep::OFF => 'There is nothing to cancel: workspaces are off.',
+                    default => 'There is nothing to cancel. To turn workspaces off, run php glueful '
+                        . 'thallo:tenancy:disable.',
+                });
             }
 
             $this->store->recordFailureCleared();
@@ -415,6 +450,17 @@ final class TenancyEnablement
 
             return $this->status();
         });
+    }
+
+    /** Between the confirm stage and ON there is no way back, only on. */
+    private static function isPastConfirm(?EnablementStep $step): bool
+    {
+        return in_array($step, [
+            EnablementStep::RETROFITTING,
+            EnablementStep::ENABLING_ENFORCEMENT,
+            EnablementStep::RELOADING,
+            EnablementStep::FINALIZING,
+        ], true);
     }
 
     private function hasCollections(): bool
@@ -479,6 +525,7 @@ final class TenancyEnablement
     {
         try {
             $this->activation->activate();
+            $this->activatedHere = true;
             $this->connection->transaction(function (): void {
                 $this->flags->put('tenancy.enabled', '1');
                 if (

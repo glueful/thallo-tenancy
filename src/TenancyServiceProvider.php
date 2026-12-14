@@ -31,6 +31,7 @@ use Thallo\Contracts\Settings\SystemChannel;
 use Thallo\Contracts\Tenancy\WriteBarrier;
 use Thallo\Contracts\Tenancy\TenantWriteScope;
 use Thallo\Tenancy\Adoption\AdoptionContributorRegistry;
+use Thallo\Tenancy\Adoption\LateAdoption;
 use Thallo\Tenancy\Compat\CompatWriteScope;
 use Thallo\Tenancy\Retrofit\AdditiveRetrofit;
 use Thallo\Tenancy\Retrofit\DefaultTenant;
@@ -221,7 +222,11 @@ final class TenancyServiceProvider extends ServiceProvider implements DeclaresLo
             // FinalizationProbe consult it regardless of whether any pack has registered a contributor,
             // so zero registrations must stay reachable (and a no-op) from a fresh, ungated boot.
             AdoptionContributorRegistry::class => [
-                'class' => AdoptionContributorRegistry::class,
+                'factory' => [self::class, 'makeAdoptionContributorRegistry'],
+                'shared' => true,
+            ],
+            LateAdoption::class => [
+                'class' => LateAdoption::class,
                 'shared' => true,
                 'autowire' => true,
             ],
@@ -479,6 +484,17 @@ final class TenancyServiceProvider extends ServiceProvider implements DeclaresLo
                 'autowire' => true,
             ],
         ];
+    }
+
+    /** The same gate as {@see registerTenantTables()}: enforced tables only while workspaces are on. */
+    public static function makeAdoptionContributorRegistry(ContainerInterface $container): AdoptionContributorRegistry
+    {
+        $enforced = $container->has(TenantTableRegistryContract::class)
+            && $container->get(SystemFlags::class)->tenancyEnabled()
+                ? $container->get(TenantTableRegistryContract::class)
+                : null;
+
+        return new AdoptionContributorRegistry($enforced);
     }
 
     public static function makePurgeResourceRegistry(ContainerInterface $container): PurgeResourceRegistry

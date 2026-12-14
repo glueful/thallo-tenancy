@@ -19,6 +19,8 @@ final class EnablementStatus
         public readonly ?string $cliFallback = null,
         /** @var list<array{code: string, message: string}> what would refuse enabling, before it starts */
         public readonly array $blockers = [],
+        /** @var list<array{code: string, message: string}> what keeps `reloading` from finishing */
+        public readonly array $waitingFor = [],
     ) {
     }
 
@@ -37,6 +39,7 @@ final class EnablementStatus
             'failure' => $this->failure,
             'cli_fallback' => $this->cliFallback,
             'blockers' => $this->blockers,
+            'waiting_for' => $this->waitingFor,
         ];
     }
 }
