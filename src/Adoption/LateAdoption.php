@@ -35,9 +35,11 @@ final class LateAdoption
      * Does nothing on a site that never had workspaces: the flip adopts there.
      *
      * @return ?string what could not be adopted, for the owner; the extension may be on all the same
-     * @throws \RuntimeException on any other failure: nothing was changed, and it can be tried again
+     * @param bool $running the extension was on already, so no failure may take it from the site
+     * @throws \RuntimeException on any other failure when it was off: nothing was changed, and it can be
+     *                           tried again
      */
-    public function adopt(string $contributorId): ?string
+    public function adopt(string $contributorId, bool $running = false): ?string
     {
         $this->flags->clearCache();
         $workspace = $this->flags->defaultTenantUuid();
@@ -51,9 +53,16 @@ final class LateAdoption
             try {
                 return $this->asSystem(fn (): ?string => $this->run($contributor, $workspace));
             } catch (AdoptionRefusedException $refused) {
-                $this->log($contributorId, $refused);
-                return $refused->getMessage();
+                return $this->log($contributorId, $refused->getMessage());
             } catch (\Throwable $e) {
+                if ($running) {
+                    return $this->log(
+                        $contributorId,
+                        'It is on as before, but its tables could not be prepared for workspaces, and no row was '
+                        . "changed. Run php glueful thallo:capabilities:enable {$contributorId} again. "
+                        . $e->getMessage(),
+                    );
+                }
                 throw new \RuntimeException(
                     'Its tables could not be prepared for workspaces, so it stays off and no row was changed. '
                     . $e->getMessage(),
@@ -125,14 +134,17 @@ final class LateAdoption
             : $work();
     }
 
-    private function log(string $contributorId, AdoptionRefusedException $refused): void
+    /** The notice, once it is in the log too. */
+    private function log(string $contributorId, string $notice): string
     {
         $container = $this->context->getContainer();
         if ($container->has(LoggerInterface::class)) {
             $container->get(LoggerInterface::class)->warning(
                 "{$contributorId} was switched on, but not all of its data is in a workspace. "
-                . $refused->getMessage(),
+                . $notice,
             );
         }
+
+        return $notice;
     }
 }
